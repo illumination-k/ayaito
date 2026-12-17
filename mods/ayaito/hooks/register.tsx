@@ -2,22 +2,22 @@ import { atom, read, update } from "claude-code";
 import type { EngineInterface, Register } from "claude-code";
 
 import type { Status, View } from "../types";
-import { RUN, RUN_SPEC, start, STEER, STEER_SPEC, steer, STOP, STOP_SPEC, stop, watch } from "./runs";
+import { projectOf, RUN, RUN_SPEC, start, STEER, STEER_SPEC, steer, STOP, STOP_SPEC, stop, watch } from "./runs";
+import { defaultStore, forgetStore } from "./store";
 import { money, parseEvents, view as toView } from "./view";
 import type { Graph } from "./view";
 
 const PANE = "ayaito";
 const TITLE = "ayaito run";
-const DIR = ".runs";
 /** A read answers at most 4 MiB: of a longer events.jsonl, the end is read. */
 const TAIL = 3 * 1024 * 1024;
 
 // Change a tag when the value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
-const source = atom({ plugin: "ayaito", key: "source" } as const, { dir: DIR }, { shape: "source-1" });
+const source = atom({ plugin: "ayaito", key: "source" } as const, {}, { shape: "source-2" });
 const shown = atom(
   { plugin: "ayaito", key: "view" } as const,
-  { dir: DIR, rows: [], done: 0, total: 0, usd: 0 },
+  { dir: "", rows: [], done: 0, total: 0, usd: 0 },
   {
     shape: "view-2",
   },
@@ -50,8 +50,14 @@ async function latest($: EngineInterface, dir: string): Promise<string | undefin
   return runs.filter((run) => run.at >= 0).sort((a, b) => b.at - a.at)[0]?.name;
 }
 
+/** The runs folder: the one /ayaito was given, or else the one `ayaito run` uses by default. */
+async function storeOf($: EngineInterface, runId?: string): Promise<string> {
+  return (await read($, source)).dir ?? defaultStore($, runId);
+}
+
 async function refresh($: EngineInterface): Promise<void> {
-  const { dir, runId: pinned } = await read($, source);
+  const { runId: pinned } = await read($, source);
+  const dir = await storeOf($, pinned);
   const empty = (note: string): View => ({ dir, rows: [], done: 0, total: 0, usd: 0, note });
   const show = async (key: string, make: () => View | Promise<View>) => {
     if (key === seen) return;
@@ -87,7 +93,10 @@ async function refresh($: EngineInterface): Promise<void> {
   });
 }
 
-export const register: Register = (on) => {
+export const register: Register = (on, options) => {
+  const project = projectOf(options);
+  forgetStore();
+
   on("session.start", async ($, e, next) => {
     await $.command.register({
       name: "ayaito",
@@ -105,8 +114,7 @@ export const register: Register = (on) => {
   });
 
   on("tool.run", { tool: RUN }, async ($, e) => {
-    const { dir } = await read($, source);
-    const answer = await start($, dir, e as Record<string, unknown>);
+    const answer = await start($, project, (runId) => storeOf($, runId), e as Record<string, unknown>);
     if ("result" in answer) {
       // The pane follows the run that last wrote, which is now this one.
       seen = "";
@@ -116,9 +124,13 @@ export const register: Register = (on) => {
     return answer;
   });
 
-  on("tool.run", { tool: STOP }, async ($, e) => stop($, (await read($, source)).dir, e as Record<string, unknown>));
+  on("tool.run", { tool: STOP }, async ($, e) =>
+    stop($, project, (runId) => storeOf($, runId), e as Record<string, unknown>),
+  );
 
-  on("tool.run", { tool: STEER }, async ($, e) => steer($, (await read($, source)).dir, e as Record<string, unknown>));
+  on("tool.run", { tool: STEER }, async ($, e) =>
+    steer($, project, (runId) => storeOf($, runId), e as Record<string, unknown>),
+  );
 
   on("command.run", { command: "ayaito" }, async ($, e) => {
     const [dir, runId] = e.args.trim().split(/\s+/).filter(Boolean);
@@ -128,7 +140,7 @@ export const register: Register = (on) => {
     await $.ui.open({ id: PANE, title: TITLE });
     const now = await read($, source);
 
-    return { text: `Showing ${now.runId ?? "the latest run"} of ${now.dir}.` };
+    return { text: `Showing ${now.runId ?? "the latest run"} of ${await storeOf($, now.runId)}.` };
   });
 
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {

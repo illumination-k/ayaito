@@ -1,10 +1,18 @@
 {
   "name": "ayaito",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A pane that shows an ayaito run on its flow's graph: what is running, done or failed, and what it cost.",
   "author": {
     "name": "illumination-k"
   },
   "license": "MIT",
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "project": {
+      "type": "string",
+      "title": "Project folder",
+      "description": "The folder that has ayaito, zod and the SDK of the agents' runtime in its node_modules, relative to the working directory. Empty: the working directory.",
+      "default": ""
+    }
+  }
 }

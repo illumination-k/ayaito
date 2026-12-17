@@ -60,7 +60,10 @@ const EVENTS = [
   { type: "start", node: "fix" },
 ];
 
-/** Stands for the disk: the runs of `.runs`, one of them older. */
+/** Where `ayaito run` puts runs by default here: ayaito-runs in the git common dir. */
+const STORE = "/repo/.git/ayaito-runs";
+
+/** Stands for the disk: the runs of the store, one of them older. */
 const disk = (on: Parameters<TestBody>[1], events: object[]) => {
   const text = `${events.map((e) => JSON.stringify(e)).join("\n")}\n{"type":"sta`;
   const stat = (size: number, mtimeMs: number) => ({ value: { kind: "file" as const, size, mtimeMs, isLink: false } });
@@ -74,6 +77,9 @@ const disk = (on: Parameters<TestBody>[1], events: object[]) => {
     throw new Error(`ENOENT ${e.path}`);
   });
   on("fs.read", (_, e) => ({ value: e.path.endsWith("graph.json") ? JSON.stringify(GRAPH) : text }));
+  on("process.run", () => ({
+    value: { exitCode: 0, stdout: "/repo/.git\n", stderr: "", isStdoutTruncated: false, isStderrTruncated: false },
+  }));
   on("command.register", () => ({ value: { command: "ayaito" } }));
   on("ui.open", () => ({ value: { isPlaced: true } }));
 };
@@ -81,13 +87,13 @@ const disk = (on: Parameters<TestBody>[1], events: object[]) => {
 test("the pane shows the latest run on its graph, on every surface", async ($, on) => {
   disk(on, EVENTS);
   const { text } = await $.command.run(typed(""));
-  expect(text).toBe("Showing the latest run of .runs.");
+  expect(text).toBe(`Showing the latest run of ${STORE}.`);
 
   for (const surface of ["terminal", "desktop", "vscode", "mobile"] as const) {
     const ui = await $.ui.mount({ ...PANE, surface });
     const line = async (label: RegExp) => (await ui.find({ type: "Text", text: label }))?.text;
 
-    expect(await line(/^r1/)).toBe("r1 .runs");
+    expect(await line(/^r1/)).toBe(`r1 ${STORE}`);
     expect(await line(/prepare/)).toBe("✓ prepare 12ms");
     expect(await line(/select topic/)).toBe("✓ select topic → topic · checkpoint · 4.2s · $0.250");
     expect(await line(/ok\?/)).toBe("● ◇ ok?");
