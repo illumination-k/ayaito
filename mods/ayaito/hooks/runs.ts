@@ -85,13 +85,20 @@ export const STEER_SPEC = {
   },
 } as const;
 
-/** How to start ayaito's CLI here: the project's own, or ayaito's repository itself. */
-async function cli($: EngineInterface): Promise<string[] | undefined> {
-  if (await $.fs.exists("node_modules/.bin/ayaito")) return ["node_modules/.bin/ayaito"];
-  const own = await $.fs.read("package.json").catch(() => "{}");
+/** How to start ayaito's CLI from the project folder: its own, or ayaito's repository itself. */
+async function cli($: EngineInterface, project: string): Promise<string[] | undefined> {
+  const at = (path: string) => (project === "." ? path : `${project}/${path}`);
+  if (await $.fs.exists(at("node_modules/.bin/ayaito"))) return [at("node_modules/.bin/ayaito")];
+  const own = await $.fs.read(at("package.json")).catch(() => "{}");
   const isAyaito = (JSON.parse(own) as { name?: string }).name === "ayaito";
-  return isAyaito && (await $.fs.exists("dist/cli.mjs")) ? ["node", "dist/cli.mjs"] : undefined;
+  return isAyaito && (await $.fs.exists(at("dist/cli.mjs"))) ? ["node", at("dist/cli.mjs")] : undefined;
 }
+
+/** The folder, from the working directory, whose node_modules has ayaito: the mod's project option. */
+export const projectOf = (options: { project?: unknown }) =>
+  typeof options.project === "string" && options.project.trim() !== ""
+    ? options.project.trim().replace(/\/+$/, "")
+    : ".";
 
 const cut = (text: string) =>
   text.length > SHOWN ? `${text.slice(0, SHOWN)}\n… (cut; the whole is in the file)` : text;
@@ -100,21 +107,23 @@ const tail = (text: string) => (text.length > SHOWN ? `…\n${text.slice(-SHOWN)
 /** Starts a run as a process of its own, which goes on when the mod reloads, and answers with its id. */
 export async function start(
   $: EngineInterface,
-  dir: string,
+  project: string,
+  dir: (runId?: string) => Promise<string>,
   e: { name?: unknown; script?: unknown; input?: unknown; runId?: unknown },
 ): Promise<{ result: string } | { deny: string }> {
-  const command = await cli($);
+  const command = await cli($, project);
   if (!command)
     return {
-      deny: "ayaito is not installed in this project: npm install ayaito zod (and the SDK of the agents' runtime).",
+      deny: `ayaito is not installed in ${project}: npm install ayaito zod (and the SDK of the agents' runtime), or set the mod's project option to the folder that has it.`,
     };
   const name = typeof e.name === "string" && e.name !== "" ? e.name : "flow";
   const stamp = (await $.clock.now()).toString(36);
   const runId =
     typeof e.runId === "string" && e.runId !== "" ? e.runId : `${name.replaceAll(/[^\w.-]+/g, "-")}-${stamp}`;
   if (/[\\/]/.test(runId) || runId.startsWith(".")) return { deny: `${runId} is not a run id.` };
-  const base = `${dir}/${runId}`;
-  if ((await read($, started)).some((run) => run.runId === runId && run.dir === dir)) {
+  const store = await dir(runId);
+  const base = `${store}/${runId}`;
+  if ((await read($, started)).some((run) => run.runId === runId && run.dir === store)) {
     return { deny: `Run ${runId} is still going. Stop it first, or wait for its end.` };
   }
 
@@ -125,20 +134,32 @@ export async function start(
         typeof e.runId === "string" ? `No saved flow for run ${runId}: pass script.` : "Pass script: the flow to run.",
     };
   }
-  const argv = [...command, "run", `${base}/flow.ts`, "--run-id", runId, "--store", dir];
+  const argv = [...command, "run", `${base}/flow.ts`, "--run-id", runId, "--store", store];
   if (e.input !== undefined) {
     await $.fs.write(`${base}/input.json`, JSON.stringify(e.input));
     argv.push("--input-file", `${base}/input.json`);
   }
   // An earlier attempt's end is not this one's.
   await $.fs.write(`${base}/result.json`, "");
-  // The shell starts it and leaves: the run is no child of the mod, whose reload would end it.
-  const shell = 'nohup "$@" > "$0" 2>&1 & echo $!';
-  const { exitCode, stdout, stderr } = await $.process.run(["sh", "-c", shell, `${base}/run.log`, ...argv]);
+  // Node resolves the flow's imports (ayaito, zod, the agents' SDK) from the flow's folder up, and
+  // the store is outside the project (the git common dir, the XDG state dir), so the run's folder
+  // links the project's node_modules. The shell then starts the run and leaves: the run is no
+  // child of the mod, whose reload would end it.
+  const shell =
+    'ln -sfn "$(cd -- "$1" && pwd -P)/node_modules" "$2/node_modules" || exit 1; log=$0; shift 2; nohup "$@" > "$log" 2>&1 & echo $!';
+  const { exitCode, stdout, stderr } = await $.process.run([
+    "sh",
+    "-c",
+    shell,
+    `${base}/run.log`,
+    project,
+    base,
+    ...argv,
+  ]);
   const pid = Number.parseInt(stdout.trim(), 10);
   if (exitCode !== 0 || !Number.isInteger(pid))
     return { deny: `The run did not start: ${stderr.trim() || stdout.trim()}` };
-  await update($, started, (runs) => [...runs, { runId, dir, pid }]);
+  await update($, started, (runs) => [...runs, { runId, dir: store, pid }]);
 
   return {
     result: `Started run ${runId} in the background (${base}/). The ayaito pane shows it on its graph, and a message will reach you when it ends: do not poll or wait. Tell the user it is running.`,
@@ -147,14 +168,16 @@ export async function start(
 
 export async function stop(
   $: EngineInterface,
-  dir: string,
+  project: string,
+  dir: (runId?: string) => Promise<string>,
   { runId, node }: { runId?: unknown; node?: unknown },
 ): Promise<{ result: string } | { deny: string }> {
   if (typeof node === "string" && node !== "") {
-    const command = await cli($);
-    if (!command) return { deny: "ayaito is not installed in this project." };
+    const command = await cli($, project);
+    if (!command) return { deny: `ayaito is not installed in ${project}.` };
     if (typeof runId !== "string") return { deny: "Pass runId." };
-    const { exitCode, stdout, stderr } = await $.process.run([...command, "stop", "--store", dir, "--", runId, node]);
+    const argv = [...command, "stop", "--store", await dir(runId), "--", runId, node];
+    const { exitCode, stdout, stderr } = await $.process.run(argv);
 
     return exitCode === 0 ? { result: stdout.trim() } : { deny: stderr.trim() || stdout.trim() };
   }
@@ -169,16 +192,17 @@ export async function stop(
 /** Leaves a message for an agent of a run, through the CLI, which knows whether the node is at work. */
 export async function steer(
   $: EngineInterface,
-  dir: string,
+  project: string,
+  dir: (runId?: string) => Promise<string>,
   e: { runId?: unknown; node?: unknown; message?: unknown },
 ): Promise<{ result: string } | { deny: string }> {
-  const command = await cli($);
-  if (!command) return { deny: "ayaito is not installed in this project." };
+  const command = await cli($, project);
+  if (!command) return { deny: `ayaito is not installed in ${project}.` };
   const { runId, node, message } = e;
   if (typeof runId !== "string" || typeof node !== "string" || typeof message !== "string" || message.trim() === "") {
     return { deny: "Pass runId, node and message." };
   }
-  const argv = [...command, "steer", "--store", dir, "--", runId, node, message];
+  const argv = [...command, "steer", "--store", await dir(runId), "--", runId, node, message];
   const { exitCode, stdout, stderr } = await $.process.run(argv);
 
   return exitCode === 0 ? { result: stdout.trim() } : { deny: stderr.trim() || stdout.trim() };

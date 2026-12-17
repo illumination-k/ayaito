@@ -11,7 +11,7 @@
       "name": "ayaito",
       "source": "./mods/ayaito",
       "description": "A pane that shows an ayaito run on its flow's graph: what is running, done or failed, and what it cost.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "author": {
         "name": "illumination-k"
       },

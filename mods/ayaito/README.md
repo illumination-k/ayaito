@@ -10,8 +10,9 @@ running, done, failed or skipped, how long each took and what it cost. It reads 
 
 From a checkout of this repository, `claude --plugin-dir mods/ayaito` loads it without installing.
 
-Then `/ayaito` opens the pane on the run that last wrote an event in `.runs`. `/ayaito <dir>` reads runs from
-another folder, and `/ayaito <dir> <runId>` stays on one run. The pane follows the run while it goes on.
+Then `/ayaito` opens the pane on the run that last wrote an event in the store `ayaito run` uses when given no
+`--store`: `ayaito-runs` in the git common dir, or outside git `$XDG_STATE_HOME/ayaito/runs`. `/ayaito <dir>` reads
+runs from another folder, and `/ayaito <dir> <runId>` stays on one run. The pane follows the run while it goes on.
 
 | Mark | Meaning                                                     |
 | ---- | ----------------------------------------------------------- |
@@ -50,6 +51,8 @@ words: "run an ayaito flow that plans the fixes, fixes each in its own worktree 
   that goes wrong, without stopping the run. An agent is named by its node, by `name#item` in a `forEach`
   (`fix#2`), or by its session id. Ask for it in words: "tell the fix agent to leave the tests alone".
 - The project needs `ayaito` installed (`node_modules/.bin/ayaito`), `zod`, and the SDK of the runtime the
-  flow's agents use. The flow is run by Node, which strips its types (Node 22.18 or later) and does not check
-  them. Starting a run needs `sh`, so not Windows.
+  flow's agents use. Where they are in a folder of the project rather than at its root (`workflows`), set the
+  mod's `project` option to that folder: the run tool starts that folder's `ayaito`, and the run's folder links its
+  `node_modules`, so the flow's imports resolve wherever the store is. The flow is run by Node, which strips its
+  types (Node 22.18 or later) and does not check them. Starting a run needs `sh`, so not Windows.
 - The flow is code that Claude wrote, run with your permissions: the tool call asks first, as any tool does.

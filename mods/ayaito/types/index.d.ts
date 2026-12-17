@@ -1,5 +1,8 @@
-/** Where the runs are, and the run to show: absent, the one that last wrote an event. */
-export type Source = { dir: string; runId?: string };
+/**
+ * Where the runs are (absent, the store `ayaito run` uses when given no --store), and the run to
+ * show (absent, the one that last wrote an event).
+ */
+export type Source = { dir?: string; runId?: string };
 
 export type Status = "pending" | "running" | "done" | "failed" | "skipped" | "stopped";
 
